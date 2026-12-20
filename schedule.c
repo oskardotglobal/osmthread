@@ -107,7 +107,7 @@ rr_dequeue (void)
       if (tb->priority > 0)
         tb->priority -= 1;
 
-      fprintf(stderr, "thread #%li aged, now %i, started at %i\n", current_thread - threads, tb->priority, tb->base_priority);
+      fprintf(stderr, "thread #%li aged, now %i, started at %i\n", tb - threads, tb->priority, tb->base_priority);
 
       queues[i].left++;
       queues[i].left %= MAX_THREADS;
