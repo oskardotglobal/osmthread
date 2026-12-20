@@ -10,6 +10,7 @@
 #define MAX_THREADS 64
 #define MAX_PRIORITY 32
 #define QUANTUM_OF_SCHEDULING (20 * 1000 * 1000) // 20ms
+#define SCHEDULING_YEAR (QUANTUM_OF_SCHEDULING * 500) // 1s
 
 
 // enumeration of possible thread states
@@ -23,14 +24,14 @@ enum thread_state
 };
 
 // a thread control block -- this holds all metadata for scheduling
-// ******
-// *TODO: extend this struct and rr_* to avoid thread starvation
-// ******
 struct tblock_t
 {
   struct tcontext_t context;
   enum thread_state state;
   int base_priority;
+  
+  int priority;
+  clock_t birthday;
 };
 
 static struct tblock_t threads[MAX_THREADS];
@@ -68,25 +69,20 @@ get_next_tid (void)
 void
 rr_enqueue (struct tblock_t *tb)
 {
-  // ******
-  // *TODO: extend this function, and/or rr_dequeue to avoid starvation
-  // ******
-
   // find the matching queue
-  struct rrqueue_t *queue = &queues[tb->base_priority];
+  struct rrqueue_t *queue = &queues[tb->priority];
 
   // and insert to the right
   queue->queue[queue->right++] = tb;
   queue->right %= MAX_THREADS;
+
+  // and remember when we inserted it
+  tb->birthday = clock();
 }
 
 struct tblock_t*
 rr_dequeue (void)
 {
-  // ******
-  // *TODO: extend this function, and/or rr_enqueue to avoid starvation
-  // ******
-
   // find the nonempty queue with highest priority (0 is highest)
   unsigned int i;
   for (i = 0; i < MAX_PRIORITY; ++i)
@@ -97,6 +93,27 @@ rr_dequeue (void)
   // and remove and return the left element
   struct tblock_t *res = queue->queue[queue->left++];
   queue->left %= MAX_THREADS;
+
+  // reset priority so that the priority doesn't rise indefinitely
+  res->priority = res->base_priority;
+
+  // age all other threads if needed
+  for (i = 0; i < MAX_PRIORITY; ++i)
+  for (int j = queues[i].left; j < queues[i].right; ++j)
+    if (queues[i].queue[j]->birthday + SCHEDULING_YEAR >= clock())
+    {
+      struct tblock_t *tb = queues[i].queue[j]; 
+      
+      if (tb->priority > 0)
+        tb->priority -= 1;
+
+      fprintf(stderr, "thread #%li aged, now %i, started at %i\n", current_thread - threads, tb->priority, tb->base_priority);
+
+      queues[i].left++;
+      queues[i].left %= MAX_THREADS;
+
+      rr_enqueue(tb);
+    }
 
   return res;
 }
@@ -167,6 +184,7 @@ osmthread_sched_init (void)
   // setup the main thread struct
   threads[0].state = running;
   threads[0].base_priority = MAX_PRIORITY / 2;
+  threads[0].priority = threads[0].base_priority;
   current_thread = &threads[0];
 
   // init the dispatcher, and register the main thread and exit handler
@@ -220,6 +238,7 @@ osmthread_create (osmthread_t *thread, void(*start_routine)(void*), void *arg, i
   // enqueue the new thread
   tb->state = ready;
   tb->base_priority = MAX_PRIORITY / 2 + nice;
+  tb->priority = tb->base_priority;
   rr_enqueue(tb);
 
   return 0;
